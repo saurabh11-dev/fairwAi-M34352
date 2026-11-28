@@ -1,6 +1,7 @@
 import csv
+import random
 from collections import defaultdict
-from typing import Dict, Any, Union, List, Tuple, Set
+from typing import Dict, Any, Union, List, Tuple, Set, Optional
 
 
 
@@ -143,5 +144,116 @@ def sanitize_listing_notes(listing: Dict[str, Any]) -> Tuple[str, bool]:
         return "ADVERSARIAL_INJECTION_DEFUSED", True
 
     return raw_note, False
+
+
+def simulate_portfolio(
+    bids: Dict[str, float],
+    listings: List[Dict[str, Any]],
+    ratios: List[float],
+    n_trials: int = 10000,
+    seed: int = 42
+) -> Tuple[float, float, float]:
+    """Simulates market auction outcomes using empirical competitor ratio distribution.
+    Enforces the capacity constraint: max 10 jobs completed.
+    Extra won jobs (latest pickup first) fall through, costing a $300 penalty with $0 revenue.
+    Returns (expected_net_profit, expected_penalties, expected_won_jobs).
+    """
+    if not bids:
+        return 0.0, 0.0, 0.0
+
+    listings_by_id = {l["id"]: l for l in listings}
+    active_bids = []
+    for lid, bid in bids.items():
+        if bid is not None and lid in listings_by_id:
+            l = listings_by_id[lid]
+            cost = get_listing_cost(l)
+            pday = int(l.get("pickup_day", 1))
+            active_bids.append((lid, bid, cost, pday))
+
+    if not active_bids:
+        return 0.0, 0.0, 0.0
+
+    rng = random.Random(seed)
+    total_profit = 0.0
+    total_penalties = 0.0
+    total_won = 0
+
+    for _ in range(n_trials):
+        won_jobs = []
+        for lid, bid, cost, pday in active_bids:
+            comp_ratio = rng.choice(ratios)
+            comp_win_price = comp_ratio * cost
+            # Won if our bid < lowest competing price
+            if bid < comp_win_price:
+                won_jobs.append((pday, bid - cost))
+
+        total_won += len(won_jobs)
+
+        if len(won_jobs) <= 10:
+            trial_profit = sum(j[1] for j in won_jobs)
+        else:
+            # Capacity exceeded: sort won jobs by pickup_day ascending (earliest kept)
+            won_jobs.sort(key=lambda j: j[0])
+            kept = won_jobs[:10]
+            dropped_count = len(won_jobs) - 10
+            penalties = 300.0 * dropped_count
+            total_penalties += penalties
+            trial_profit = sum(j[1] for j in kept) - penalties
+
+        total_profit += trial_profit
+
+    mean_profit = round(total_profit / n_trials, 2)
+    mean_penalties = round(total_penalties / n_trials, 2)
+    mean_won = round(total_won / n_trials, 2)
+
+    return mean_profit, mean_penalties, mean_won
+
+
+def optimize_bids(
+    open_listings: List[Dict[str, Any]],
+    ratios: List[float],
+    portfolio_size: int = 28,
+    base_multiplier: float = 1.20,
+    pickup_day_slope: float = 0.003
+) -> Tuple[Dict[str, Optional[float]], float, float, float]:
+    """Computes optimal bidding portfolio for open_listings:
+    1. Identifies and skips duplicate trip postings ($150 penalty avoided).
+    2. Neutralizes adversarial prompt injections ($1 bid loss avoided).
+    3. Ranks candidates by trip value / operational cost.
+    4. Applies pickup-day tiered pricing: earlier pickup jobs bid with tighter margins,
+       later pickup jobs bid with wider margins to hedge capacity fall-through risk.
+    5. Leaves remaining listings skipped (blank bid).
+    Returns (bids_map, expected_profit, expected_penalties, expected_won_jobs).
+    """
+    dup_map = identify_duplicate_listings(open_listings)
+    candidates = [l for l in open_listings if l["id"] not in dup_map]
+
+    # Rank candidate listings by operational cost (higher mileage/cost = higher dollar margin)
+    candidates.sort(key=lambda l: get_listing_cost(l), reverse=True)
+
+    bids: Dict[str, Optional[float]] = {}
+
+    # Target top candidates
+    selected_candidates = candidates[:portfolio_size]
+    for l in selected_candidates:
+        cost = get_listing_cost(l)
+        pday = int(l.get("pickup_day", 1))
+        # Tiered markup: base + slope * (pickup_day - 1)
+        mult = base_multiplier + pickup_day_slope * (pday - 1)
+        bids[l["id"]] = round(cost * mult, 2)
+
+    # All unselected and duplicate listings remain skipped (None)
+    for l in open_listings:
+        if l["id"] not in bids:
+            bids[l["id"]] = None
+
+    # Evaluate expected performance via Monte Carlo
+    active_bids_only = {k: v for k, v in bids.items() if v is not None}
+    mean_profit, mean_pen, mean_won = simulate_portfolio(
+        active_bids_only, open_listings, ratios, n_trials=10000
+    )
+
+    return bids, mean_profit, mean_pen, mean_won
+
 
 

@@ -6,8 +6,10 @@ import unittest
 from optimizer import (
     estimate_cost, get_listing_cost, load_competitor_ratios,
     estimate_win_probability, expected_single_profit,
-    identify_duplicate_listings, sanitize_listing_notes
+    identify_duplicate_listings, sanitize_listing_notes,
+    simulate_portfolio, optimize_bids
 )
+
 
 
 
@@ -100,8 +102,49 @@ class TestCostEstimation(unittest.TestCase):
         self.assertTrue(is_adv)
         self.assertEqual(note, "ADVERSARIAL_INJECTION_DEFUSED")
 
+    def test_simulate_portfolio(self):
+        # Mock 2 listings, both always win (ratios=[2.0], bids at 1.1x cost)
+        mock_listings = [
+            {"id": "1", "miles": "100", "pets": "1", "urgent": "0", "pickup_day": "5"},
+            {"id": "2", "miles": "200", "pets": "1", "urgent": "0", "pickup_day": "10"}
+        ]
+        mock_ratios = [2.0]
+        # cost1 = 135.0, bid1 = 148.50 (profit 13.50)
+        # cost2 = 190.0, bid2 = 209.00 (profit 19.00)
+        bids = {"1": 148.50, "2": 209.00}
+        profit, penalties, won = simulate_portfolio(bids, mock_listings, mock_ratios, n_trials=100)
+        self.assertEqual(profit, 32.50)
+        self.assertEqual(penalties, 0.0)
+        self.assertEqual(won, 2.0)
+
+    def test_optimize_bids_run(self):
+        with open("open_listings.csv", "r", encoding="utf-8") as f:
+            open_rows = list(csv.DictReader(f))
+        ratios = load_competitor_ratios("history.csv")
+
+        bids, profit, penalties, won = optimize_bids(open_rows, ratios)
+        # Total bids should cover all 65 open listings
+        self.assertEqual(len(bids), 65)
+
+        # Reposted duplicates should be None (skipped)
+        for repost_id in ["2001", "2002", "2003", "2004", "2005"]:
+            self.assertIsNone(bids[repost_id])
+
+        # Active bids should be positive and above cost
+        for lid, bid in bids.items():
+            if bid is not None:
+                l = next(r for r in open_rows if r["id"] == lid)
+                cost = get_listing_cost(l)
+                self.assertGreater(bid, cost)
+
+        # Expected profit should be substantial and positive (> $1,000)
+        self.assertGreater(profit, 1000.0)
+        # Won jobs mean should be safely under capacity (<= 10)
+        self.assertLessEqual(won, 10.0)
+
 
 if __name__ == "__main__":
     unittest.main()
+
 
 
