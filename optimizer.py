@@ -1,8 +1,5 @@
-"""FairwAI Fellowship - Marketplace Bidding Engine
-Candidate ID: M34352
-"""
-
-from typing import Dict, Any, Union
+import csv
+from typing import Dict, Any, Union, List, Tuple
 
 
 def estimate_cost(
@@ -40,3 +37,53 @@ def get_listing_cost(listing: Dict[str, Any], include_risk: bool = False) -> flo
     pets = int(listing.get("pets", 1))
     urgent = int(listing.get("urgent", 0))
     return estimate_cost(miles, pets, urgent, include_risk)
+
+
+def load_competitor_ratios(history_csv_path: str = "history.csv") -> List[float]:
+    """Loads historical competitor winning prices and calculates ratio to our cost:
+       ratio = winning_price / our_cost.
+    We win a listing if our bid is lower than the lowest competing price:
+       our_bid < winning_price  <=>  (our_bid / our_cost) < (winning_price / our_cost).
+    Returns a sorted list of historical price ratios.
+    """
+    with open(history_csv_path, "r", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+
+    ratios = []
+    for r in rows:
+        win_str = r.get("winning_price", "").strip()
+        if win_str:
+            try:
+                win_price = float(win_str)
+                cost = estimate_cost(r["miles"], r["pets"], r["urgent"])
+                if cost > 0:
+                    ratios.append(win_price / cost)
+            except ValueError:
+                continue
+
+    ratios.sort()
+    return ratios
+
+
+def estimate_win_probability(bid: float, cost: float, ratios: List[float]) -> float:
+    """Calculates empirical probability of winning with the given bid against competitor distribution.
+    A listing is won if our bid < winning_price.
+    """
+    if cost <= 0 or not ratios:
+        return 0.0
+    
+    bid_ratio = bid / cost
+    # Proportion of historical auctions where competitor winning price ratio exceeded our bid ratio
+    wins = sum(1 for r in ratios if r > bid_ratio)
+    return wins / len(ratios)
+
+
+def expected_single_profit(bid: float, cost: float, ratios: List[float]) -> float:
+    """Calculates expected profit for a single unconstrained auction:
+       E[Profit] = P(win) * (bid - cost).
+    """
+    if bid <= cost:
+        return 0.0
+    prob = estimate_win_probability(bid, cost, ratios)
+    return prob * (bid - cost)
+

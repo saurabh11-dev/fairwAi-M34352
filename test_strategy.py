@@ -3,7 +3,10 @@
 
 import csv
 import unittest
-from optimizer import estimate_cost, get_listing_cost
+from optimizer import (
+    estimate_cost, get_listing_cost, load_competitor_ratios,
+    estimate_win_probability, expected_single_profit
+)
 
 
 class TestCostEstimation(unittest.TestCase):
@@ -40,6 +43,32 @@ class TestCostEstimation(unittest.TestCase):
         # 35 + 110 + 45 = 190.00
         self.assertEqual(get_listing_cost(sample), 190.00)
 
+    def test_competitor_ratios_loading(self):
+        ratios = load_competitor_ratios("history.csv")
+        # Exactly 610 historical listings have winning_price
+        self.assertEqual(len(ratios), 610)
+        # Ratios are sorted
+        self.assertTrue(all(ratios[i] <= ratios[i+1] for i in range(len(ratios)-1)))
+        # Reasonable bounds
+        self.assertGreater(ratios[0], 0.5)
+        self.assertLess(ratios[-1], 2.0)
+
+    def test_win_probability_and_profit(self):
+        # Mock ratios: [0.9, 1.1, 1.2, 1.3]
+        mock_ratios = [0.9, 1.1, 1.2, 1.3]
+        cost = 100.0
+
+        # Bid = 80 (ratio 0.8) -> wins all 4
+        self.assertEqual(estimate_win_probability(80.0, cost, mock_ratios), 1.0)
+        # But profit is negative: bid <= cost returns 0.0 profit
+        self.assertEqual(expected_single_profit(80.0, cost, mock_ratios), 0.0)
+
+        # Bid = 115 (ratio 1.15) -> wins 1.2 and 1.3 (2 out of 4 = 0.5)
+        self.assertEqual(estimate_win_probability(115.0, cost, mock_ratios), 0.5)
+        # Profit = 0.5 * (115 - 100) = 7.50
+        self.assertEqual(expected_single_profit(115.0, cost, mock_ratios), 7.50)
+
 
 if __name__ == "__main__":
     unittest.main()
+
