@@ -257,3 +257,53 @@ def optimize_bids(
 
 
 
+def write_bids_csv(
+    bids: Dict[str, Optional[float]],
+    open_listings: List[Dict[str, Any]],
+    output_path: str = "bids.csv"
+) -> None:
+    """Writes bids.csv adhering strictly to homework requirements:
+    - Exactly columns: id, bid
+    - Every row from open_listings.csv preserved in original order
+    - Blank bid for skipped listings
+    """
+    with open(output_path, "w", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f)
+        writer.writerow(["id", "bid"])
+        for l in open_listings:
+            lid = l["id"]
+            val = bids.get(lid)
+            bid_str = f"{val:.2f}" if val is not None else ""
+            writer.writerow([lid, bid_str])
+
+
+def main():
+    """Runs end-to-end marketplace optimization and writes bids.csv."""
+    with open("open_listings.csv", "r", encoding="utf-8") as f:
+        open_rows = list(csv.DictReader(f))
+
+    ratios = load_competitor_ratios("history.csv")
+    bids, expected_profit, expected_penalties, expected_won = optimize_bids(
+        open_rows, ratios
+    )
+
+    write_bids_csv(bids, open_rows, "bids.csv")
+
+    active_bids_count = sum(1 for v in bids.values() if v is not None)
+    skipped_count = len(open_rows) - active_bids_count
+
+    print(f"EXPECTED_PROFIT_USD: {round(expected_profit)}")
+    print(f"Summary:")
+    print(f"  Total open listings: {len(open_rows)}")
+    print(f"  Active bids submitted: {active_bids_count}")
+    print(f"  Listings skipped: {skipped_count}")
+    print(f"  Expected jobs won: {expected_won:.2f} / 10 capacity")
+    print(f"  Expected capacity penalties: ${expected_penalties:.2f}")
+
+
+if __name__ == "__main__":
+    main()
+
+
+
+
